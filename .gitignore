@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.cloudflare/
+.DS_Store
+.env
+.env.*
+*.log
+
+.wrangler/
+tsconfig.tsbuildinfo
