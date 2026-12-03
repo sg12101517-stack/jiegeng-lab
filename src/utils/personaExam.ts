@@ -34,17 +34,21 @@ export function buildPersonaExamQueue(questions: Question[]): Question[] {
   const usedIds = new Set<string>()
 
   for (const domains of buckets) {
-    // 优先选第一个深水区新域，并且偏向有张力的题目
+    // V5 反剧透优先：优先从等长陷阱精英题库抽选，杜绝“看最长选项盲猜 10 分”
+    const elitePool = questions.filter(
+      (q) => domains.includes(q.domain) && q.isElite && !usedIds.has(q.id)
+    )
     const primaryPool = questions.filter(
       (q) => q.domain === domains[0] && !usedIds.has(q.id)
     )
     const fallbackPool = questions.filter(
       (q) => domains.includes(q.domain) && !usedIds.has(q.id)
     )
-    const source = primaryPool.length > 0 ? primaryPool : fallbackPool
+    const source =
+      elitePool.length > 0 ? elitePool : primaryPool.length > 0 ? primaryPool : fallbackPool
     if (source.length === 0) continue
 
-    const highTension = source.filter((q) => Boolean(q.innerThought) || q.difficulty >= 2)
+    const highTension = source.filter((q) => q.isElite || Boolean(q.innerThought) || q.difficulty >= 2)
     const candidates = highTension.length > 0 ? highTension : source
     const chosen = shuffleArray(candidates)[0]
     if (chosen) {

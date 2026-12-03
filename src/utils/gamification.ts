@@ -198,6 +198,7 @@ export function createDefaultGameProfile(): GameProfile {
     bestCombo: 0,
     unlockedBadges: [],
     clearedBossIds: [],
+    unlockedEndings: [],
     items: {
       eliminate: 3, // 新手送 3 张排雷卡
       mindRead: 3, // 新手送 3 次读心术

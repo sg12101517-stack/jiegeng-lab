@@ -164,6 +164,16 @@ export interface QuestionOption {
   type: string
   comment: string
   herReaction: string
+  /** V5 剧场演出特效：red_bang=微信红感叹号拒收, recalled=对方撤回消息, left_group=退出群聊 */
+  dramaticEffect?: 'red_bang' | 'recalled' | 'left_group'
+}
+
+export interface BossMoodBranch {
+  /** 上一回合惨败（<5分）时 Boss 情绪升级的动态替换场景与台词 */
+  onFailContext: string
+  onFailMessage: string
+  /** 上一回合满分暴击（>=8分）时 Boss 的动态回应铺垫 */
+  onWinContext?: string
 }
 
 export interface Question {
@@ -181,6 +191,10 @@ export interface Question {
   introvertTip?: string
   innerThought?: string // 读心术道具可透视的对方潜台词
   tags: HumorTag[]
+  /** 是否为反剧透等长精英题（优先用于每日统一考卷 & 人格体检） */
+  isElite?: boolean
+  /** Boss 连续剧动态情绪分支（基于上一回合表现改变本回合剧情） */
+  moodBranch?: BossMoodBranch
 }
 
 /** 3 回合连续剧情 Boss 副本 */
@@ -239,6 +253,43 @@ export interface UserSettings {
   soundEnabled: boolean
 }
 
+/** 每日全网统一考卷记录（Wordle 接龙战绩） */
+export interface DailyChallengeRecord {
+  date: string
+  avgScore: number
+  correctCount: number
+  totalCount: number
+  squares: string
+  personaTitle: string
+  personaEmoji: string
+  completedAt: number
+}
+
+/** 好友同题 PK 战书（零后端 URL 透传） */
+export interface PkChallengePayload {
+  challengerName: string
+  challengerScore: number
+  challengerAccuracy: number
+  challengerPersona: string
+  challengerEmoji: string
+  questionIds: string[]
+  sourceTitle: string
+}
+
+/** 可收集结局图鉴（封神结局 + 爆笑社死 Bad Ending） */
+export interface EndingDef {
+  id: string
+  kind: 'true' | 'bad' | 'secret'
+  emoji: string
+  code: string
+  title: string
+  subtitle: string
+  story: string
+  shareRoast: string
+  triggerHint: string
+  accentHex: string
+}
+
 /** 游戏化进度与资产 */
 export interface GameProfile {
   xp: number
@@ -246,6 +297,7 @@ export interface GameProfile {
   bestCombo: number
   unlockedBadges: string[]
   clearedBossIds: string[]
+  unlockedEndings: string[]
   items: {
     eliminate: number // ✂️ 排雷卡（删去1个错误选项）
     mindRead: number // 🔍 读心术（偷看对方潜台词）
@@ -255,10 +307,12 @@ export interface GameProfile {
 
 export interface AppState {
   version: number
+  nickname: string
   records: AnswerRecord[]
   wrongBook: Record<string, WrongItem>
   memes: MemeItem[]
   checkedInDates: string[]
+  dailyChallengeHistory: Record<string, DailyChallengeRecord>
   settings: UserSettings
   game: GameProfile
 }
@@ -267,6 +321,8 @@ export type TabKey = 'home' | 'scenes' | 'memes' | 'profile'
 
 export type PracticeMode =
   | 'daily'
+  | 'daily_global'
+  | 'pk_challenge'
   | 'scene'
   | 'domain'
   | 'wrong'
@@ -306,6 +362,8 @@ export interface PracticeSession {
   queue: Question[]
   currentIndex: number
   bossQuest?: BossQuest
+  dailyChallengeDate?: string
+  pkChallenge?: PkChallengePayload
 }
 
 export interface SessionTurnLog {

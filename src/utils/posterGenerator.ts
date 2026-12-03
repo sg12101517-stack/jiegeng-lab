@@ -1,4 +1,5 @@
-import { MemeItem, SessionTurnLog, SocialPersonaResult } from '../types'
+import QRCode from 'qrcode'
+import { EndingDef, MemeItem, SessionTurnLog, SocialPersonaResult } from '../types'
 import { RADAR_AXES } from './personaExam'
 
 const FONT_STACK =
@@ -43,6 +44,44 @@ function roundRectPath(
   ctx.closePath()
 }
 
+/** 纯前端同步矢量绘制真实可扫码二维码（无任何跨域或异步加载延迟，微信长按识别极稳！） */
+function drawQrCodeBox(
+  ctx: CanvasRenderingContext2D,
+  url: string,
+  x: number,
+  y: number,
+  boxSize: number
+) {
+  try {
+    const qr = QRCode.create(url, { errorCorrectionLevel: 'M' })
+    const count = qr.modules.size
+    const pad = 7
+    roundRectPath(ctx, x, y, boxSize, boxSize, 12)
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fill()
+
+    const cell = (boxSize - pad * 2) / count
+    ctx.fillStyle = '#111827'
+    for (let row = 0; row < count; row++) {
+      for (let col = 0; col < count; col++) {
+        if (qr.modules.get(row, col)) {
+          ctx.fillRect(
+            x + pad + col * cell,
+            y + pad + row * cell,
+            Math.ceil(cell),
+            Math.ceil(cell)
+          )
+        }
+      }
+    }
+  } catch {
+    // 兜底占位
+    roundRectPath(ctx, x, y, boxSize, boxSize, 12)
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fill()
+  }
+}
+
 function wrapLines(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -59,7 +98,6 @@ function wrapLines(
       lines.push(line)
       line = chars[i]
       if (lines.length === maxLines - 1) {
-        // 最后一行截断加省略号
         let rest = line + chars.slice(i + 1).join('')
         if (ctx.measureText(rest).width > maxWidth) {
           while (rest.length > 1 && ctx.measureText(rest + '…').width > maxWidth) {
@@ -112,15 +150,18 @@ export interface ReportPosterParams {
   bestMoment: SessionTurnLog | null
   isBossVictory?: boolean
   bossTitle?: string
+  pkUrl?: string
+  wordleSquares?: string
+  pkBannerText?: string
+  ending?: EndingDef | null
 }
 
 /**
- * 生成 2x Retina 750×1260 高清社交人格诊断战报海报 PNG DataURL
- * 100% 纯前端 Canvas 离线绘制，无任何跨域污染，支持桌面一键下载 & 手机长按直存
+ * V5 2x Retina 750×1320 高清社交人格诊断 + 真实可扫 PK 二维码战报海报 PNG DataURL
  */
 export function generateReportPosterDataUrl(params: ReportPosterParams): string {
   const W = 750
-  const H = 1260
+  const H = 1320
   const SCALE = 2
 
   const canvas = document.createElement('canvas')
@@ -132,46 +173,44 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
   ctx.scale(SCALE, SCALE)
   ctx.textBaseline = 'top'
 
-  // 1. 整体温润暖米纸底色
+  // 1. 整体暖米纸底色
   ctx.fillStyle = '#F6F3EC'
   ctx.fillRect(0, 0, W, H)
 
-  // 顶部装饰深森绿主视觉画布
+  // 顶部深森绿主视觉卡
   const headerGrad = ctx.createLinearGradient(0, 0, W, 450)
   headerGrad.addColorStop(0, '#131D18')
   headerGrad.addColorStop(0.6, '#18221D')
   headerGrad.addColorStop(1, '#1E2E26')
-  roundRectPath(ctx, 28, 28, W - 56, 404, 34)
+  roundRectPath(ctx, 28, 28, W - 56, 412, 34)
   ctx.fillStyle = headerGrad
   ctx.fill()
 
-  // 氛围微光圆
+  // 氛围微光
+  ctx.save()
+  roundRectPath(ctx, 28, 28, W - 56, 412, 34)
+  ctx.clip()
   const glow1 = ctx.createRadialGradient(W - 110, 90, 10, W - 110, 90, 210)
   glow1.addColorStop(0, hexToRgba(params.persona.accentHex, 0.34))
   glow1.addColorStop(1, 'rgba(0,0,0,0)')
-  ctx.save()
-  roundRectPath(ctx, 28, 28, W - 56, 404, 34)
-  ctx.clip()
   ctx.fillStyle = glow1
-  ctx.fillRect(28, 28, W - 56, 404)
-
-  const glow2 = ctx.createRadialGradient(110, 380, 10, 110, 380, 180)
-  glow2.addColorStop(0, 'rgba(245, 158, 11, 0.18)')
-  glow2.addColorStop(1, 'rgba(0,0,0,0)')
-  ctx.fillStyle = glow2
-  ctx.fillRect(28, 28, W - 56, 404)
+  ctx.fillRect(28, 28, W - 56, 412)
   ctx.restore()
 
   // 顶栏标签
-  roundRectPath(ctx, 56, 56, 266, 36, 18)
+  roundRectPath(ctx, 56, 54, 290, 36, 18)
   ctx.fillStyle = 'rgba(255,255,255,0.1)'
   ctx.fill()
   ctx.fillStyle = '#A7F3D0'
   ctx.font = `700 17px ${FONT_STACK}`
-  ctx.fillText('✦ 接梗练习室 · 社交人格体检', 74, 65)
+  ctx.fillText(
+    params.pkBannerText ? '⚔️ 接梗练习室 · 同题 PK 战报' : '✦ 接梗练习室 · 社交人格体检',
+    74,
+    63
+  )
 
-  // 右上角 MBTI 风格社交代码牌
-  roundRectPath(ctx, W - 182, 56, 126, 36, 18)
+  // 右上角社交代码牌
+  roundRectPath(ctx, W - 182, 54, 126, 36, 18)
   ctx.fillStyle = hexToRgba(params.persona.accentHex, 0.25)
   ctx.fill()
   ctx.strokeStyle = hexToRgba(params.persona.accentHex, 0.7)
@@ -180,11 +219,11 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
   ctx.fillStyle = '#FFFFFF'
   ctx.font = `800 17px ${FONT_STACK}`
   ctx.textAlign = 'center'
-  ctx.fillText(params.persona.code, W - 119, 65)
+  ctx.fillText(params.persona.code, W - 119, 63)
   ctx.textAlign = 'left'
 
   // 大图标 + 主人格标题
-  roundRectPath(ctx, 56, 114, 102, 102, 26)
+  roundRectPath(ctx, 56, 110, 102, 102, 26)
   ctx.fillStyle = 'rgba(255,255,255,0.09)'
   ctx.fill()
   ctx.strokeStyle = 'rgba(255,255,255,0.16)'
@@ -192,43 +231,51 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
   ctx.stroke()
   ctx.font = `56px ${FONT_STACK}`
   ctx.textAlign = 'center'
-  ctx.fillText(params.persona.emoji, 107, 134)
+  ctx.fillText(params.persona.emoji, 107, 130)
   ctx.textAlign = 'left'
 
-  ctx.fillStyle = 'rgba(255,255,255,0.62)'
+  ctx.fillStyle = 'rgba(255,255,255,0.68)'
   ctx.font = `600 16px ${FONT_STACK}`
-  const subLabel = params.isBossVictory && params.bossTitle
-    ? `🏆 已击破 Boss《${params.bossTitle}》`
-    : `测验项目 · ${params.sessionTitle}`
-  ctx.fillText(subLabel.slice(0, 26), 178, 120)
+  const subLabel = params.pkBannerText
+    ? params.pkBannerText
+    : params.ending
+      ? `${params.ending.emoji} 达成结局《${params.ending.title}》`
+      : params.isBossVictory && params.bossTitle
+        ? `🏆 已击破 Boss《${params.bossTitle}》`
+        : `测验项目 · ${params.sessionTitle}`
+  ctx.fillText(subLabel.slice(0, 28), 178, 116)
 
   ctx.fillStyle = '#FFFFFF'
   ctx.font = `800 38px ${FONT_STACK}`
-  ctx.fillText(params.persona.title, 178, 148)
+  ctx.fillText(params.persona.title, 178, 144)
 
   ctx.fillStyle = '#A7F3D0'
   ctx.font = `600 18px ${FONT_STACK}`
-  ctx.fillText(params.persona.subtitle, 178, 198)
+  ctx.fillText(
+    params.wordleSquares ? `今日战绩方块：${params.wordleSquares}` : params.persona.subtitle,
+    178,
+    194
+  )
 
   // 金句签名条
-  roundRectPath(ctx, 56, 240, W - 112, 68, 18)
+  roundRectPath(ctx, 56, 236, W - 112, 68, 18)
   ctx.fillStyle = 'rgba(255,255,255,0.08)'
   ctx.fill()
   ctx.fillStyle = '#FDE68A'
   ctx.font = `700 20px ${FONT_STACK}`
   ctx.textAlign = 'center'
-  ctx.fillText(params.persona.quote, W / 2, 262)
+  ctx.fillText(params.persona.quote, W / 2, 258)
   ctx.textAlign = 'left'
 
-  // 底部击败全网百分比 + 3 项硬核战绩条
-  roundRectPath(ctx, 56, 330, 290, 72, 18)
+  // 底部击败全网 + 3 项硬核战绩
+  roundRectPath(ctx, 56, 326, 290, 74, 18)
   ctx.fillStyle = '#07C160'
   ctx.fill()
   ctx.fillStyle = '#0B1A11'
   ctx.font = `700 15px ${FONT_STACK}`
-  ctx.fillText('全网社交段位超越', 76, 342)
+  ctx.fillText('全网社交段位超越', 76, 338)
   ctx.font = `900 28px ${FONT_STACK}`
-  ctx.fillText(`击败 ${params.persona.beatPercent}% 选手`, 76, 365)
+  ctx.fillText(`击败 ${params.persona.beatPercent}% 选手`, 76, 362)
 
   const miniStats = [
     { label: '高情商率', value: `${params.accuracy}%`, color: '#34D399' },
@@ -237,21 +284,21 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
   ]
   miniStats.forEach((st, idx) => {
     const bx = 362 + idx * 114
-    roundRectPath(ctx, bx, 330, 104, 72, 18)
+    roundRectPath(ctx, bx, 326, 104, 74, 18)
     ctx.fillStyle = 'rgba(255,255,255,0.09)'
     ctx.fill()
     ctx.fillStyle = 'rgba(255,255,255,0.58)'
     ctx.font = `600 14px ${FONT_STACK}`
     ctx.textAlign = 'center'
-    ctx.fillText(st.label, bx + 52, 342)
+    ctx.fillText(st.label, bx + 52, 338)
     ctx.fillStyle = st.color
     ctx.font = `800 23px ${FONT_STACK}`
-    ctx.fillText(st.value, bx + 52, 368)
+    ctx.fillText(st.value, bx + 52, 364)
     ctx.textAlign = 'left'
   })
 
-  // 2. 中部白色卡片：左 5 维雷达图 + 右毒舌诊断/天敌/搭档
-  roundRectPath(ctx, 28, 452, W - 56, 382, 30)
+  // 2. 中部白色卡片：5维雷达 + 毒舌诊断/天敌/搭档
+  roundRectPath(ctx, 28, 458, W - 56, 378, 30)
   ctx.fillStyle = '#FFFDF9'
   ctx.fill()
   ctx.strokeStyle = '#E7E1D6'
@@ -260,12 +307,11 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
 
   ctx.fillStyle = '#18221D'
   ctx.font = `800 20px ${FONT_STACK}`
-  ctx.fillText('五维社交能力雷达', 56, 478)
+  ctx.fillText('五维社交能力雷达', 56, 484)
 
-  // 绘制五维雷达
   const rcx = 200
-  const rcy = 668
-  const rMax = 104
+  const rcy = 670
+  const rMax = 102
   const getPt = (idx: number, ratio: number): [number, number] => {
     const a = -Math.PI / 2 + (idx * 2 * Math.PI) / RADAR_AXES.length
     return [rcx + Math.cos(a) * rMax * ratio, rcy + Math.sin(a) * rMax * ratio]
@@ -294,7 +340,6 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
     ctx.stroke()
   })
 
-  // 填充能力多边形
   ctx.beginPath()
   RADAR_AXES.forEach((axis, idx) => {
     const ratio = Math.max(0.2, params.persona.radar[axis.key] / 100)
@@ -331,47 +376,43 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
   })
   ctx.textAlign = 'left'
 
-  // 分隔竖线
   ctx.beginPath()
-  ctx.moveTo(372, 484)
-  ctx.lineTo(372, 804)
+  ctx.moveTo(372, 488)
+  ctx.lineTo(372, 808)
   ctx.strokeStyle = '#F1ECE2'
   ctx.lineWidth = 2
   ctx.stroke()
 
-  // 右侧：一针见血诊断 + 天敌 + 最佳搭档
   ctx.fillStyle = '#78716C'
   ctx.font = `700 15px ${FONT_STACK}`
-  ctx.fillText('🩺 深度人格解剖', 398, 480)
+  ctx.fillText('🩺 深度人格解剖', 398, 484)
 
   ctx.fillStyle = '#18221D'
   ctx.font = `600 18px ${FONT_STACK}`
-  drawWrappedText(ctx, params.persona.verdict, 398, 512, 294, 29, 5)
+  drawWrappedText(ctx, params.persona.verdict, 398, 514, 294, 28, 5)
 
-  // 天敌框
-  roundRectPath(ctx, 398, 672, 296, 62, 16)
+  roundRectPath(ctx, 398, 674, 296, 62, 16)
   ctx.fillStyle = '#FEF2F2'
   ctx.fill()
   ctx.fillStyle = '#B91C1C'
   ctx.font = `700 14px ${FONT_STACK}`
-  ctx.fillText('⚠️ 社交天敌', 414, 682)
+  ctx.fillText('⚠️ 社交天敌', 414, 684)
   ctx.fillStyle = '#7F1D1D'
   ctx.font = `600 15px ${FONT_STACK}`
-  drawWrappedText(ctx, params.persona.nemesis, 414, 704, 266, 20, 1)
+  drawWrappedText(ctx, params.persona.nemesis, 414, 706, 266, 20, 1)
 
-  // 最佳搭档框
-  roundRectPath(ctx, 398, 746, 296, 62, 16)
+  roundRectPath(ctx, 398, 748, 296, 62, 16)
   ctx.fillStyle = '#ECFDF5'
   ctx.fill()
   ctx.fillStyle = '#047857'
   ctx.font = `700 14px ${FONT_STACK}`
-  ctx.fillText('💚 最佳拍档', 414, 756)
+  ctx.fillText('💚 最佳拍档', 414, 758)
   ctx.fillStyle = '#065F46'
   ctx.font = `600 15px ${FONT_STACK}`
-  drawWrappedText(ctx, params.persona.bestMatch, 414, 778, 266, 20, 1)
+  drawWrappedText(ctx, params.persona.bestMatch, 414, 780, 266, 20, 1)
 
-  // 3. 底部微信高光剧场回放块（极易引发转发晒图！）
-  roundRectPath(ctx, 28, 854, W - 56, 268, 30)
+  // 3. 微信高光剧场回放
+  roundRectPath(ctx, 28, 854, W - 56, 262, 30)
   ctx.fillStyle = '#EDEDED'
   ctx.fill()
   ctx.strokeStyle = '#DED8CC'
@@ -383,56 +424,158 @@ export function generateReportPosterDataUrl(params: ReportPosterParams): string 
   const momentTitle = params.bestMoment
     ? `🏆 本场高光名场面 · ${params.bestMoment.question.scene}（${params.bestMoment.selectedOption.score}分）`
     : `🏅 当前段位 · ${params.levelLabel}`
-  ctx.fillText(momentTitle.slice(0, 34), 56, 878)
+  ctx.fillText(momentTitle.slice(0, 34), 56, 876)
 
   if (params.bestMoment) {
-    // 对方白气泡
-    roundRectPath(ctx, 56, 914, 520, 74, 18)
+    roundRectPath(ctx, 56, 910, 520, 74, 18)
     ctx.fillStyle = '#FFFFFF'
     ctx.fill()
     ctx.fillStyle = '#78716C'
     ctx.font = `600 13px ${FONT_STACK}`
-    ctx.fillText(params.bestMoment.question.speakerName, 74, 924)
+    ctx.fillText(params.bestMoment.question.speakerName, 74, 920)
     ctx.fillStyle = '#181818'
     ctx.font = `500 17px ${FONT_STACK}`
-    drawWrappedText(ctx, params.bestMoment.question.herMessage, 74, 944, 484, 22, 2)
+    drawWrappedText(ctx, params.bestMoment.question.herMessage, 74, 940, 484, 22, 2)
 
-    // 我的微信绿气泡
-    roundRectPath(ctx, 134, 1002, 560, 98, 18)
+    roundRectPath(ctx, 134, 996, 560, 98, 18)
     ctx.fillStyle = '#95EC69'
     ctx.fill()
     ctx.fillStyle = '#111111'
     ctx.font = `600 17px ${FONT_STACK}`
-    drawWrappedText(ctx, params.bestMoment.selectedOption.text, 154, 1018, 520, 24, 3)
+    drawWrappedText(ctx, params.bestMoment.selectedOption.text, 154, 1012, 520, 24, 3)
   } else {
-    roundRectPath(ctx, 56, 926, W - 112, 160, 20)
+    roundRectPath(ctx, 56, 920, W - 112, 160, 20)
     ctx.fillStyle = '#FFFFFF'
     ctx.fill()
     ctx.fillStyle = '#18221D'
     ctx.font = `700 22px ${FONT_STACK}`
-    drawWrappedText(ctx, params.persona.quote, 80, 976, W - 160, 32, 2)
+    drawWrappedText(ctx, params.persona.quote, 80, 970, W - 160, 32, 2)
   }
 
-  // 4. 底部挑战号召页脚
-  roundRectPath(ctx, 28, 1144, W - 56, 88, 24)
+  // 4. 底部真二维码同题 PK 挑战脚栏（微信长按即可直接扫码挑战同一套 5 题！）
+  roundRectPath(ctx, 28, 1136, W - 56, 156, 26)
   ctx.fillStyle = '#18221D'
   ctx.fill()
 
-  ctx.fillStyle = '#FFFFFF'
-  ctx.font = `800 21px ${FONT_STACK}`
-  ctx.fillText('不服来测！3 分钟出你的 5 维社交人格海报', 56, 1164)
-  ctx.fillStyle = '#A7F3D0'
-  ctx.font = `600 15px ${FONT_STACK}`
-  ctx.fillText(`在线免费畅玩 · ${getSiteUrlLabel()}`, 56, 1196)
+  const qrTarget = params.pkUrl || getPublicShareUrl()
+  drawQrCodeBox(ctx, qrTarget, W - 180, 1152, 124)
 
-  roundRectPath(ctx, W - 166, 1164, 114, 48, 14)
   ctx.fillStyle = '#07C160'
+  ctx.font = `800 16px ${FONT_STACK}`
+  ctx.fillText(
+    params.pkUrl ? '⚔️ 长按识别右侧二维码 · 直接打我同套 5 题 PK！' : '📱 微信长按识别二维码 · 3 分钟测你的社交人格',
+    56,
+    1158
+  )
+
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = `800 24px ${FONT_STACK}`
+  ctx.fillText('不服来战！测测你能不能打赢我', 56, 1190)
+
+  ctx.fillStyle = 'rgba(255,255,255,0.68)'
+  ctx.font = `600 15px ${FONT_STACK}`
+  ctx.fillText(`接梗练习室 V5 · ${getSiteUrlLabel()}`, 56, 1236)
+
+  ctx.fillStyle = '#FDE68A'
+  ctx.font = `600 13px ${FONT_STACK}`
+  ctx.fillText(`当前段位：${params.levelLabel}`, 56, 1262)
+
+  return canvas.toDataURL('image/png')
+}
+
+/**
+ * 生成 2x Retina 750×960 《社死/封神结局收藏单卡》PNG（自带真实可扫二维码，发群笑疯！）
+ */
+export function generateEndingPosterDataUrl(ending: EndingDef, qrUrl?: string): string {
+  const W = 750
+  const H = 960
+  const SCALE = 2
+
+  const canvas = document.createElement('canvas')
+  canvas.width = W * SCALE
+  canvas.height = H * SCALE
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return ''
+
+  ctx.scale(SCALE, SCALE)
+  ctx.textBaseline = 'top'
+
+  const isBad = ending.kind === 'bad'
+  ctx.fillStyle = isBad ? '#1C1113' : '#131D18'
+  ctx.fillRect(0, 0, W, H)
+
+  // 外层画框
+  roundRectPath(ctx, 28, 28, W - 56, H - 56, 36)
+  ctx.fillStyle = isBad ? '#261418' : '#18221D'
   ctx.fill()
-  ctx.fillStyle = '#0B1A11'
-  ctx.font = `800 17px ${FONT_STACK}`
+  ctx.strokeStyle = hexToRgba(ending.accentHex, 0.55)
+  ctx.lineWidth = 3
+  ctx.stroke()
+
+  // 顶部印章条
+  roundRectPath(ctx, 60, 62, 270, 40, 20)
+  ctx.fillStyle = hexToRgba(ending.accentHex, 0.25)
+  ctx.fill()
+  ctx.fillStyle = isBad ? '#FCA5A5' : '#A7F3D0'
+  ctx.font = `800 18px ${FONT_STACK}`
+  ctx.fillText(
+    isBad ? `💀 社死结局图鉴 · ${ending.code}` : `👑 封神结局图鉴 · ${ending.code}`,
+    80,
+    72
+  )
+
+  // 居中巨大视觉徽章
+  roundRectPath(ctx, W / 2 - 74, 134, 148, 148, 38)
+  ctx.fillStyle = hexToRgba(ending.accentHex, 0.22)
+  ctx.fill()
+  ctx.strokeStyle = hexToRgba(ending.accentHex, 0.65)
+  ctx.lineWidth = 2.5
+  ctx.stroke()
+
   ctx.textAlign = 'center'
-  ctx.fillText('立即挑战', W - 109, 1179)
+  ctx.font = `76px ${FONT_STACK}`
+  ctx.fillText(ending.emoji, W / 2, 166)
+
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = `900 38px ${FONT_STACK}`
+  ctx.fillText(`《${ending.title}》`, W / 2, 312)
+
+  ctx.fillStyle = isBad ? '#FCA5A5' : '#FDE68A'
+  ctx.font = `700 20px ${FONT_STACK}`
+  ctx.fillText(ending.subtitle, W / 2, 368)
   ctx.textAlign = 'left'
+
+  // 剧情回放卡片（Bad Ending 特别配微信红感叹号名场面框）
+  roundRectPath(ctx, 60, 424, W - 120, 232, 26)
+  ctx.fillStyle = '#FFFDF9'
+  ctx.fill()
+
+  ctx.fillStyle = isBad ? '#DC2626' : '#059669'
+  ctx.font = `800 17px ${FONT_STACK}`
+  ctx.fillText(isBad ? '❗ 翻车现场实录' : '✨ 高光封神时刻', 88, 452)
+
+  ctx.fillStyle = '#18221D'
+  ctx.font = `600 22px ${FONT_STACK}`
+  drawWrappedText(ctx, ending.story, 88, 492, W - 176, 36, 4)
+
+  // 底部真二维码挑战条
+  roundRectPath(ctx, 60, 694, W - 120, 194, 26)
+  ctx.fillStyle = 'rgba(255,255,255,0.07)'
+  ctx.fill()
+
+  drawQrCodeBox(ctx, qrUrl || getPublicShareUrl(), W - 216, 722, 136)
+
+  ctx.fillStyle = '#FDE68A'
+  ctx.font = `700 17px ${FONT_STACK}`
+  drawWrappedText(ctx, ending.shareRoast, 88, 722, 420, 28, 3)
+
+  ctx.fillStyle = '#A7F3D0'
+  ctx.font = `700 16px ${FONT_STACK}`
+  ctx.fillText('📱 微信长按扫码 · 来测你会解锁哪个结局', 88, 822)
+
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'
+  ctx.font = `600 14px ${FONT_STACK}`
+  ctx.fillText(`接梗练习室 · ${getSiteUrlLabel()}`, 88, 854)
 
   return canvas.toDataURL('image/png')
 }
@@ -447,11 +590,11 @@ export interface MemeCardPosterParams {
 }
 
 /**
- * 生成 2x Retina 750×900 小红书/朋友圈 3:4 风格「高情商神回复金句卡」PNG DataURL
+ * 生成 2x Retina 750×900 小红书/朋友圈 3:4 风格「高情商神回复金句卡」PNG（含真实二维码）
  */
 export function generateMemeCardDataUrl(params: MemeCardPosterParams): string {
   const W = 750
-  const H = 900
+  const H = 920
   const SCALE = 2
 
   const canvas = document.createElement('canvas')
@@ -463,16 +606,13 @@ export function generateMemeCardDataUrl(params: MemeCardPosterParams): string {
   ctx.scale(SCALE, SCALE)
   ctx.textBaseline = 'top'
 
-  // 外框温暖杂志米色背景
   ctx.fillStyle = '#F6F3EC'
   ctx.fillRect(0, 0, W, H)
 
-  // 主卡片深森绿
   roundRectPath(ctx, 32, 32, W - 64, H - 64, 36)
   ctx.fillStyle = '#18221D'
   ctx.fill()
 
-  // 微光点缀
   ctx.save()
   roundRectPath(ctx, 32, 32, W - 64, H - 64, 36)
   ctx.clip()
@@ -483,81 +623,75 @@ export function generateMemeCardDataUrl(params: MemeCardPosterParams): string {
   ctx.fillRect(32, 32, W - 64, H - 64)
   ctx.restore()
 
-  // 顶部标签
-  roundRectPath(ctx, 64, 68, 226, 38, 19)
+  roundRectPath(ctx, 64, 66, 226, 38, 19)
   ctx.fillStyle = 'rgba(255,255,255,0.1)'
   ctx.fill()
   ctx.fillStyle = '#A7F3D0'
   ctx.font = `700 17px ${FONT_STACK}`
-  ctx.fillText('💬 接梗练习室 · 神回复卡', 80, 77)
+  ctx.fillText('💬 接梗练习室 · 神回复卡', 80, 75)
 
-  // 场景标签
   ctx.fillStyle = '#FDE68A'
   ctx.font = `700 22px ${FONT_STACK}`
-  drawWrappedText(ctx, `适用修罗场：${params.scene}`, 64, 132, W - 128, 30, 2)
+  drawWrappedText(ctx, `适用修罗场：${params.scene}`, 64, 128, W - 128, 30, 2)
 
-  // 对方原话气泡（可选）
-  let cursorY = 204
+  let cursorY = 198
   if (params.herMessage) {
-    roundRectPath(ctx, 64, cursorY, W - 128, 114, 22)
+    roundRectPath(ctx, 64, cursorY, W - 128, 110, 22)
     ctx.fillStyle = 'rgba(255,255,255,0.1)'
     ctx.fill()
     ctx.fillStyle = 'rgba(255,255,255,0.62)'
     ctx.font = `600 15px ${FONT_STACK}`
-    ctx.fillText(`对方发来（${params.speakerName || '对话方'}）：`, 86, cursorY + 18)
+    ctx.fillText(`对方发来（${params.speakerName || '对话方'}）：`, 86, cursorY + 16)
     ctx.fillStyle = '#FFFFFF'
     ctx.font = `500 20px ${FONT_STACK}`
-    drawWrappedText(ctx, `“${params.herMessage}”`, 86, cursorY + 46, W - 172, 28, 2)
-    cursorY += 138
+    drawWrappedText(ctx, `“${params.herMessage}”`, 86, cursorY + 44, W - 172, 28, 2)
+    cursorY += 132
   }
 
-  // 主神回复微信绿高亮卡
-  const quoteCardH = params.herMessage ? 316 : 420
+  const quoteCardH = params.herMessage ? 290 : 390
   roundRectPath(ctx, 64, cursorY, W - 128, quoteCardH, 28)
   ctx.fillStyle = '#95EC69'
   ctx.fill()
 
   ctx.fillStyle = '#065F46'
   ctx.font = `800 16px ${FONT_STACK}`
-  ctx.fillText('✦ 满分神回复（可直接抄作业）', 90, cursorY + 26)
+  ctx.fillText('✦ 满分神回复（可直接抄作业）', 90, cursorY + 24)
 
   ctx.fillStyle = '#0D1A12'
-  ctx.font = `700 ${params.text.length > 75 ? 25 : 29}px ${FONT_STACK}`
+  ctx.font = `700 ${params.text.length > 75 ? 24 : 28}px ${FONT_STACK}`
   drawWrappedText(
     ctx,
     `“${params.text}”`,
     90,
-    cursorY + 68,
+    cursorY + 62,
     W - 180,
-    params.text.length > 75 ? 38 : 44,
-    params.herMessage ? 6 : 7
+    params.text.length > 75 ? 36 : 42,
+    params.herMessage ? 5 : 7
   )
 
-  cursorY += quoteCardH + 24
+  cursorY += quoteCardH + 20
 
-  // 拆解点评 + 标签
   if (params.note) {
     ctx.fillStyle = 'rgba(255,255,255,0.82)'
     ctx.font = `500 17px ${FONT_STACK}`
     drawWrappedText(ctx, `💡 ${params.note}`, 68, cursorY, W - 136, 26, 2)
   }
 
-  // 底部标签 + 品牌水印
+  // 底部真二维码 + 品牌栏
+  drawQrCodeBox(ctx, getPublicShareUrl(), W - 170, H - 166, 102)
+
   const tagLine = params.tags.map((t) => `#${t}`).join('   ')
   ctx.fillStyle = '#34D399'
   ctx.font = `700 16px ${FONT_STACK}`
-  ctx.fillText(tagLine, 68, H - 122)
+  ctx.fillText(tagLine, 68, H - 148)
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)'
-  ctx.lineWidth = 1.5
-  ctx.beginPath()
-  ctx.moveTo(64, H - 90)
-  ctx.lineTo(W - 64, H - 90)
-  ctx.stroke()
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = `700 17px ${FONT_STACK}`
+  ctx.fillText('扫码练高情商回复 · 455 道实战题免费玩', 68, H - 114)
 
-  ctx.fillStyle = 'rgba(255,255,255,0.58)'
-  ctx.font = `600 15px ${FONT_STACK}`
-  ctx.fillText(`接梗练习室 · 高情商聊天模拟器  ·  ${getSiteUrlLabel()}`, 68, H - 72)
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'
+  ctx.font = `600 14px ${FONT_STACK}`
+  ctx.fillText(`接梗练习室 · ${getSiteUrlLabel()}`, 68, H - 84)
 
   return canvas.toDataURL('image/png')
 }

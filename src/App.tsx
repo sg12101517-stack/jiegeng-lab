@@ -10,9 +10,11 @@ import {
   BossQuest,
   HumorTag,
   PersonaPreference,
+  PkChallengePayload,
   PracticeSession,
   Question,
   QuestionOption,
+  SessionTurnLog,
   SocialDomain,
   TabKey,
   UserSettings,
@@ -31,7 +33,13 @@ import {
   shuffleArray,
 } from './utils/logic'
 import { evaluateNewBadges, ITEM_PRICES } from './utils/gamification'
-import { buildPersonaExamQueue } from './utils/personaExam'
+import { buildPersonaExamQueue, diagnoseSocialPersona } from './utils/personaExam'
+import {
+  buildDailyGlobalExamQueue,
+  buildWordleSquares,
+  clearPkQueryFromUrl,
+  parsePkChallengeFromUrl,
+} from './utils/challenge'
 
 export const App: React.FC = () => {
   const [questions, setQuestions] = useState<Question[]>([])
@@ -41,6 +49,9 @@ export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(() => loadAppState())
   const [activeTab, setActiveTab] = useState<TabKey>('home')
   const [session, setSession] = useState<PracticeSession | null>(null)
+  const [incomingPk, setIncomingPk] = useState<PkChallengePayload | null>(() =>
+    parsePkChallengeFromUrl()
+  )
 
   useEffect(() => {
     let active = true
@@ -51,8 +62,28 @@ export const App: React.FC = () => {
       })
       .then((data) => {
         if (!active) return
-        setQuestions(Array.isArray(data) ? data : [])
+        const loaded = Array.isArray(data) ? data : []
+        setQuestions(loaded)
         setLoading(false)
+        // 支持直接通过 ?daily=YYYY-MM-DD 链接进入今日统一考卷
+        const dailyParam = new URLSearchParams(window.location.search).get('daily')
+        if (dailyParam && !parsePkChallengeFromUrl() && loaded.length > 0) {
+          const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(dailyParam)
+            ? dailyParam
+            : getTodayString()
+          const qQueue = buildDailyGlobalExamQueue(loaded, targetDate)
+          if (qQueue.length > 0) {
+            setSession({
+              mode: 'daily_global',
+              title: `${targetDate.slice(5)} 今日全网统一考卷`,
+              subtitle: '全网同套 5 道反剧透题 · 答完出 🟩🟨🟥 群接龙',
+              queue: qQueue,
+              currentIndex: 0,
+              dailyChallengeDate: targetDate,
+            })
+            clearPkQueryFromUrl()
+          }
+        }
       })
       .catch((err) => {
         if (!active) return
@@ -89,6 +120,39 @@ export const App: React.FC = () => {
       subtitle: '智能匹配薄弱场景与个人风格',
       queue,
       currentIndex: 0,
+    })
+  }
+
+  const startDailyGlobalExam = () => {
+    if (questions.length === 0) return
+    const today = getTodayString()
+    const queue = buildDailyGlobalExamQueue(questions, today)
+    setSession({
+      mode: 'daily_global',
+      title: `${today.slice(5)} 今日全网统一考卷`,
+      subtitle: '全网同套 5 道反剧透等长题 · 答完出 🟩🟨🟥 群接龙',
+      queue,
+      currentIndex: 0,
+      dailyChallengeDate: today,
+    })
+  }
+
+  const startPkChallenge = (pk: PkChallengePayload) => {
+    if (questions.length === 0) return
+    const qMap = new Map(questions.map((q) => [q.id, q]))
+    const matched = pk.questionIds
+      .map((id) => qMap.get(id))
+      .filter((q): q is Question => Boolean(q))
+    const queue = matched.length > 0 ? matched : buildPersonaExamQueue(questions)
+    setIncomingPk(null)
+    clearPkQueryFromUrl()
+    setSession({
+      mode: 'pk_challenge',
+      title: `⚔️ 迎战「${pk.challengerName}」同题 PK`,
+      subtitle: `对手战绩 ${pk.challengerScore}/10 · ${pk.challengerEmoji} ${pk.challengerPersona}`,
+      queue,
+      currentIndex: 0,
+      pkChallenge: pk,
     })
   }
 
@@ -318,7 +382,7 @@ export const App: React.FC = () => {
     })
   }
 
-  // 一局结束：发放 Boss 通关大奖并计算本局新解锁的成就勋章
+  // 一局结束：发放 Boss/模式通关大奖、计算新勋章、新结局图鉴与每日统一卷战绩
   const handleCompleteSession = useCallback(
     (summary: {
       maxCombo: number
@@ -326,9 +390,12 @@ export const App: React.FC = () => {
       bossQuestId?: string
       bossBadgeId?: string
       completedPersonaExam?: boolean
+      dailyChallengeDate?: string
+      logs: SessionTurnLog[]
+      endingIds: string[]
       bonusXp?: number
       bonusCoins?: number
-    }): string[] => {
+    }): { newBadges: string[]; newEndings: string[] } => {
       const newBadges = evaluateNewBadges(state, {
         sessionCombo: summary.maxCombo,
         sessionPerfect: summary.perfectRun,
@@ -336,14 +403,44 @@ export const App: React.FC = () => {
         completedPersonaExam: summary.completedPersonaExam,
       })
 
+      const ownedEndings = new Set(state.game.unlockedEndings)
+      const newEndings = summary.endingIds.filter((id) => !ownedEndings.has(id))
+
       setState((prev) => {
         const nextBadges = Array.from(new Set([...prev.game.unlockedBadges, ...newBadges]))
         const nextCleared = summary.bossQuestId
           ? Array.from(new Set([...prev.game.clearedBossIds, summary.bossQuestId]))
           : prev.game.clearedBossIds
+        const nextEndings = Array.from(
+          new Set([...prev.game.unlockedEndings, ...summary.endingIds])
+        )
+
+        let nextDailyHistory = prev.dailyChallengeHistory
+        if (summary.dailyChallengeDate && summary.logs.length > 0) {
+          const avgScore =
+            Math.round(
+              (summary.logs.reduce((s, l) => s + l.selectedOption.score, 0) / summary.logs.length) *
+                10
+            ) / 10
+          const persona = diagnoseSocialPersona(summary.logs, prev.settings.personaPreference)
+          nextDailyHistory = {
+            ...prev.dailyChallengeHistory,
+            [summary.dailyChallengeDate]: {
+              date: summary.dailyChallengeDate,
+              avgScore,
+              correctCount: summary.logs.filter((l) => l.isCorrect).length,
+              totalCount: summary.logs.length,
+              squares: buildWordleSquares(summary.logs),
+              personaTitle: persona.title,
+              personaEmoji: persona.emoji,
+              completedAt: Date.now(),
+            },
+          }
+        }
 
         return {
           ...prev,
+          dailyChallengeHistory: nextDailyHistory,
           game: {
             ...prev.game,
             xp: prev.game.xp + (summary.bonusXp ?? 0),
@@ -351,11 +448,12 @@ export const App: React.FC = () => {
             bestCombo: Math.max(prev.game.bestCombo, summary.maxCombo),
             unlockedBadges: nextBadges,
             clearedBossIds: nextCleared,
+            unlockedEndings: nextEndings,
           },
         }
       })
 
-      return newBadges
+      return { newBadges, newEndings }
     },
     [state]
   )
@@ -455,9 +553,15 @@ export const App: React.FC = () => {
     handleUpdateSettings({ personaPreference: pref })
   }
 
+  const handleUpdateNickname = (nickname: string) => {
+    setState((prev) => ({ ...prev, nickname: nickname.slice(0, 12) }))
+  }
+
   const handleRestartSession = () => {
     if (!session) return
     if (session.mode === 'boss' && session.bossQuest) startBossQuest(session.bossQuest)
+    else if (session.mode === 'daily_global') startPersonaExam()
+    else if (session.mode === 'pk_challenge') startPersonaExam()
     else if (session.mode === 'persona_exam') startPersonaExam()
     else if (session.mode === 'daily') startDailyPractice()
     else if (session.mode === 'domain') {
@@ -509,6 +613,7 @@ export const App: React.FC = () => {
         onSpendCoinsForRevive={handleSpendCoinsForRevive}
         onAnswer={handleAnswer}
         onCompleteSession={handleCompleteSession}
+        nickname={state.nickname}
         onToggleMeme={handleToggleMeme}
         onAddToWrongBook={handleAddToWrongBook}
         onRetrySessionWrong={startSessionWrongRevenge}
@@ -539,6 +644,13 @@ export const App: React.FC = () => {
         <HomePage
           questions={questions}
           state={state}
+          incomingPk={incomingPk}
+          onAcceptPk={startPkChallenge}
+          onDismissPk={() => {
+            setIncomingPk(null)
+            clearPkQueryFromUrl()
+          }}
+          onStartDailyGlobal={startDailyGlobalExam}
           onStartDaily={startDailyPractice}
           onStartPersonaExam={startPersonaExam}
           onStartRandomOne={startRandomOne}
@@ -578,6 +690,7 @@ export const App: React.FC = () => {
           state={state}
           onStartWrongBook={startWrongBookPractice}
           onBuyItem={handleBuyItem}
+          onUpdateNickname={handleUpdateNickname}
           onUpdateSettings={handleUpdateSettings}
           onImportState={(next) => setState(next)}
           onResetAll={() => setState(createDefaultState())}

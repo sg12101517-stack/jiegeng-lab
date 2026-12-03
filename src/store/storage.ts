@@ -13,11 +13,13 @@ export const DEFAULT_SETTINGS: UserSettings = {
 
 export function createDefaultState(): AppState {
   return {
-    version: 3,
+    version: 5,
+    nickname: '匿名接梗王',
     records: [],
     wrongBook: {},
     memes: [],
     checkedInDates: [],
+    dailyChallengeHistory: {},
     settings: { ...DEFAULT_SETTINGS },
     game: createDefaultGameProfile(),
   }
@@ -107,6 +109,9 @@ export function sanitizeState(raw: unknown): AppState {
     clearedBossIds: Array.isArray(rawGame?.clearedBossIds)
       ? Array.from(new Set(rawGame.clearedBossIds.filter((b) => typeof b === 'string')))
       : [],
+    unlockedEndings: Array.isArray(rawGame?.unlockedEndings)
+      ? Array.from(new Set(rawGame.unlockedEndings.filter((e) => typeof e === 'string')))
+      : [],
     items: {
       eliminate:
         typeof rawGame?.items?.eliminate === 'number'
@@ -123,12 +128,28 @@ export function sanitizeState(raw: unknown): AppState {
     },
   }
 
+  const dailyChallengeHistory: AppState['dailyChallengeHistory'] = {}
+  if (obj.dailyChallengeHistory && typeof obj.dailyChallengeHistory === 'object') {
+    for (const [dateKey, rec] of Object.entries(obj.dailyChallengeHistory)) {
+      if (rec && typeof rec.avgScore === 'number' && typeof rec.squares === 'string') {
+        dailyChallengeHistory[dateKey] = rec
+      }
+    }
+  }
+
+  const nickname =
+    typeof obj.nickname === 'string' && obj.nickname.trim().length > 0
+      ? obj.nickname.trim().slice(0, 12)
+      : '匿名接梗王'
+
   return {
-    version: 3,
+    version: 5,
+    nickname,
     records,
     wrongBook,
     memes,
     checkedInDates,
+    dailyChallengeHistory,
     settings,
     game,
   }

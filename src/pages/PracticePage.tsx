@@ -46,6 +46,8 @@ import { ConfettiBurst } from '../components/ConfettiBurst'
 import { SessionSummaryCard } from '../components/SessionSummaryCard'
 import { PosterModal } from '../components/PosterModal'
 import { generateMemeCardDataUrl } from '../utils/posterGenerator'
+import { evaluateSessionEndings } from '../data/endings'
+import { EndingDef } from '../types'
 
 interface PracticePageProps {
   session: PracticeSession
@@ -70,9 +72,13 @@ interface PracticePageProps {
     bossQuestId?: string
     bossBadgeId?: string
     completedPersonaExam?: boolean
+    dailyChallengeDate?: string
+    logs: SessionTurnLog[]
+    endingIds: string[]
     bonusXp?: number
     bonusCoins?: number
-  }) => string[]
+  }) => { newBadges: string[]; newEndings: string[] }
+  nickname: string
   onToggleMeme: (question: Question, option: QuestionOption) => void
   onAddToWrongBook: (questionId: string) => void
   onRetrySessionWrong: (wrongQuestions: Question[]) => void
@@ -125,6 +131,7 @@ export const PracticePage: React.FC<PracticePageProps> = ({
   onSpendCoinsForRevive,
   onAnswer,
   onCompleteSession,
+  nickname,
   onToggleMeme,
   onAddToWrongBook,
   onRetrySessionWrong,
@@ -134,8 +141,13 @@ export const PracticePage: React.FC<PracticePageProps> = ({
 }) => {
   const isBossMode = Boolean(session.bossQuest)
   const isPersonaExam = session.mode === 'persona_exam'
+  const isDailyGlobal = session.mode === 'daily_global'
+  const isPkMode = session.mode === 'pk_challenge'
+  const noEarlyKickout = isPersonaExam || isDailyGlobal || isPkMode
   const [forcedEnd, setForcedEnd] = useState(false)
   const [quotePoster, setQuotePoster] = useState<{ url: string; copy: string } | null>(null)
+  const [newlyUnlockedEndings, setNewlyUnlockedEndings] = useState<string[]>([])
+  const [primaryEnding, setPrimaryEnding] = useState<EndingDef | null>(null)
   const isFinished = forcedEnd || session.currentIndex >= session.queue.length
   const currentQuestion = !isFinished ? session.queue[session.currentIndex] : null
 
@@ -187,6 +199,8 @@ export const PracticePage: React.FC<PracticePageProps> = ({
       setTurnLogs([])
       setShowReviveModal(false)
       setNewlyUnlockedBadges([])
+      setNewlyUnlockedEndings([])
+      setPrimaryEnding(null)
       setBossBonusXp(0)
       setBossBonusCoins(0)
       startLevelRef.current = getLevelInfo(game.xp).level
@@ -247,22 +261,66 @@ export const PracticePage: React.FC<PracticePageProps> = ({
     setBossBonusXp(bXp)
     setBossBonusCoins(bCoins)
 
-    const unlocked = onCompleteSession({
+    const avgScore =
+      turnLogs.reduce((s, l) => s + l.selectedOption.score, 0) / Math.max(1, turnLogs.length)
+    const pkWon = Boolean(
+      isPkMode && session.pkChallenge && avgScore > session.pkChallenge.challengerScore
+    )
+    const clearedAfter =
+      bossCleared && session.bossQuest && !game.clearedBossIds.includes(session.bossQuest.id)
+        ? game.clearedBossIds.length + 1
+        : game.clearedBossIds.length
+
+    const { primaryEnding: ending, triggeredIds } = evaluateSessionEndings({
+      logs: turnLogs,
+      bossQuest: session.bossQuest,
+      bossVictory: bossCleared,
+      hpRemaining: hp,
+      isDailyGlobal,
+      pkWon,
+      clearedBossCountAfter: clearedAfter,
+    })
+    setPrimaryEnding(ending)
+
+    const extraBonusXp = isPersonaExam || isDailyGlobal || isPkMode ? 40 : 0
+    const extraBonusCoins = isPersonaExam || isDailyGlobal || isPkMode ? 20 : 0
+
+    const { newBadges, newEndings } = onCompleteSession({
       maxCombo,
       perfectRun,
       bossQuestId: bossCleared ? session.bossQuest?.id : undefined,
       bossBadgeId: bossCleared ? session.bossQuest?.badgeId : undefined,
-      completedPersonaExam: isPersonaExam,
-      bonusXp: bXp + (isPersonaExam ? 40 : 0),
-      bonusCoins: bCoins + (isPersonaExam ? 20 : 0),
+      completedPersonaExam: isPersonaExam || isDailyGlobal,
+      dailyChallengeDate: session.dailyChallengeDate,
+      logs: turnLogs,
+      endingIds: triggeredIds,
+      bonusXp: bXp + extraBonusXp,
+      bonusCoins: bCoins + extraBonusCoins,
     })
-    setNewlyUnlockedBadges(unlocked)
-  }, [isFinished, turnLogs, hp, maxCombo, session.bossQuest, session.queue.length, isPersonaExam, onCompleteSession])
+    setNewlyUnlockedBadges(newBadges)
+    setNewlyUnlockedEndings(newEndings)
+  }, [
+    isFinished,
+    turnLogs,
+    hp,
+    maxCombo,
+    session.bossQuest,
+    session.queue.length,
+    session.dailyChallengeDate,
+    session.pkChallenge,
+    game.clearedBossIds,
+    isPersonaExam,
+    isDailyGlobal,
+    isPkMode,
+    onCompleteSession,
+  ])
 
   // 结算战报页
   if (isFinished || !currentQuestion) {
-    const totalXp = turnLogs.reduce((s, l) => s + l.xpEarned, 0) + bossBonusXp + (isPersonaExam ? 40 : 0)
-    const totalCoins = turnLogs.reduce((s, l) => s + l.coinsEarned, 0) + bossBonusCoins + (isPersonaExam ? 20 : 0)
+    const modeBonusXp = isPersonaExam || isDailyGlobal || isPkMode ? 40 : 0
+    const modeBonusCoins = isPersonaExam || isDailyGlobal || isPkMode ? 20 : 0
+    const totalXp = turnLogs.reduce((s, l) => s + l.xpEarned, 0) + bossBonusXp + modeBonusXp
+    const totalCoins = turnLogs.reduce((s, l) => s + l.coinsEarned, 0) + bossBonusCoins + modeBonusCoins
     const bossVictory =
       Boolean(session.bossQuest) &&
       hp > 0 &&
@@ -272,7 +330,12 @@ export const PracticePage: React.FC<PracticePageProps> = ({
     return (
       <SessionSummaryCard
         sessionTitle={session.title}
+        nickname={nickname}
         isPersonaExam={isPersonaExam}
+        dailyChallengeDate={session.dailyChallengeDate}
+        pkChallenge={session.pkChallenge}
+        primaryEnding={primaryEnding}
+        newlyUnlockedEndings={newlyUnlockedEndings}
         logs={turnLogs}
         bossQuest={session.bossQuest}
         bossVictory={bossVictory}
@@ -427,7 +490,7 @@ export const PracticePage: React.FC<PracticePageProps> = ({
   }
 
   const handleNextOrCheckHp = () => {
-    if (hp <= 0 && !isPersonaExam) {
+    if (hp <= 0 && !noEarlyKickout) {
       setShowReviveModal(true)
       return
     }
@@ -452,8 +515,30 @@ export const PracticePage: React.FC<PracticePageProps> = ({
   const isSystemStyleReaction =
     reactionText.startsWith('（') && reactionText.endsWith('）')
 
-  // Boss 模式下取之前回合历史，让聊天框连贯成连续剧
+  // Boss 模式下取之前回合历史，并判定是否触发上一回合失误引发的「情绪升级真分支」
   const previousBossTurns = isBossMode ? turnLogs.slice(0, session.currentIndex) : []
+  const lastBossTurn = previousBossTurns[previousBossTurns.length - 1]
+  const bossMoodEscalated = Boolean(
+    isBossMode &&
+      lastBossTurn &&
+      lastBossTurn.selectedOption.score < 5 &&
+      currentQuestion.moodBranch
+  )
+  const activeContext = bossMoodEscalated
+    ? currentQuestion.moodBranch!.onFailContext
+    : currentQuestion.context
+  const activeHerMessage = bossMoodEscalated
+    ? currentQuestion.moodBranch!.onFailMessage
+    : currentQuestion.herMessage
+
+  // 检测微信 60 秒语音条演出
+  const voiceMatches = activeHerMessage.match(/【语音\s*\d+["”']?】/g) ?? []
+  const voiceTrailingText = activeHerMessage.replace(/【语音\s*\d+["”']?】/g, '').trim()
+
+  // 检测红感叹号拒收 / 对方撤回消息剧场演出
+  const activeEffect =
+    selectedOption?.dramaticEffect ??
+    (selectedOption && selectedOption.score === 0 ? 'red_bang' : undefined)
 
   return (
     <div key={shakeCount > 0 ? `arena-${shakeCount}` : 'arena'} className={`min-h-screen bg-[#F6F3EC] flex flex-col ${shakeCount > 0 && !isCorrect && isAnswered ? 'animate-shake' : ''}`}>
@@ -675,23 +760,72 @@ export const PracticePage: React.FC<PracticePageProps> = ({
                   </div>
                 ))}
 
-                {/* 本回合场景背景条 */}
-                <div className="flex justify-center">
-                  <div className="bg-[#DADADA]/85 text-[#525252] text-xs px-3 py-1.5 rounded-lg text-center max-w-[94%] leading-relaxed">
-                    {currentQuestion.context}
+                {/* 本回合场景背景条（含 Boss 情绪分支警报） */}
+                <div className="flex flex-col items-center gap-1.5">
+                  {bossMoodEscalated && (
+                    <span className="animate-combo inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#DC2626] text-white shadow-xs">
+                      🔥 蝴蝶效应分支：上回合翻车引发 Boss 怒气升级
+                    </span>
+                  )}
+                  <div
+                    className={`text-xs px-3 py-1.5 rounded-lg text-center max-w-[94%] leading-relaxed ${
+                      bossMoodEscalated
+                        ? 'bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5] font-medium'
+                        : 'bg-[#DADADA]/85 text-[#525252]'
+                    }`}
+                  >
+                    {activeContext}
                   </div>
                 </div>
 
-                {/* 对方消息气泡 */}
+                {/* 对方消息气泡（支持真实微信 60" 语音条连击渲染） */}
                 <div className="flex items-start gap-2.5 animate-bubble">
                   <div
                     className={`w-9 h-9 rounded-lg bg-gradient-to-br ${avatarMeta.bg} text-white text-sm font-bold flex items-center justify-center shrink-0 shadow-xs`}
                   >
                     {avatarMeta.char}
                   </div>
-                  <div className="bg-white text-[#191919] text-[15px] leading-relaxed px-3.5 py-2.5 rounded-2xl rounded-tl-xs shadow-xs max-w-[82%]">
-                    {currentQuestion.herMessage}
-                  </div>
+                  {voiceMatches.length > 0 ? (
+                    <div className="space-y-1.5 max-w-[82%] w-full">
+                      <div className="space-y-1">
+                        {voiceMatches.slice(0, 4).map((_, idx) => (
+                          <div
+                            key={idx}
+                            className="bg-white text-[#191919] px-3 py-2 rounded-2xl rounded-tl-xs shadow-xs flex items-center justify-between gap-3 w-52 max-w-full"
+                          >
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#18221D]">
+                              <span className="text-[#07C160]">🔊</span>
+                              <span className="inline-flex items-end gap-0.5 h-3">
+                                <span className="w-0.5 h-1.5 bg-[#07C160] rounded-full" />
+                                <span className="w-0.5 h-3 bg-[#07C160] rounded-full" />
+                                <span className="w-0.5 h-2 bg-[#07C160] rounded-full" />
+                                <span className="w-0.5 h-2.5 bg-[#07C160] rounded-full" />
+                              </span>
+                              60&quot;
+                            </span>
+                            <span className="w-2 h-2 rounded-full bg-[#EF4444]" title="未听语音红点" />
+                          </div>
+                        ))}
+                        {voiceMatches.length > 4 && (
+                          <span className="text-[10px] text-[#78716C] pl-1 block">
+                            …还有 {voiceMatches.length - 4} 条 60&quot; 未听语音条
+                          </span>
+                        )}
+                      </div>
+                      {voiceTrailingText && (
+                        <div className="bg-white text-[#191919] text-[15px] leading-relaxed px-3.5 py-2.5 rounded-2xl rounded-tl-xs shadow-xs">
+                          {voiceTrailingText}
+                        </div>
+                      )}
+                      <div className="bg-white/75 text-[#78716C] text-[11px] px-2.5 py-1 rounded-lg border border-[#E5E5E5] italic">
+                        转文字失败：呃那个啥@#%实在太离谱了咱就说…（乱码）
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white text-[#191919] text-[15px] leading-relaxed px-3.5 py-2.5 rounded-2xl rounded-tl-xs shadow-xs max-w-[82%]">
+                      {activeHerMessage}
+                    </div>
+                  )}
                 </div>
 
                 {/* 🔍 读心术道具发动：透视对方潜台词 */}
@@ -715,23 +849,48 @@ export const PracticePage: React.FC<PracticePageProps> = ({
                   </div>
                 )}
 
-                {/* 你的回复气泡 */}
+                {/* 你的回复气泡（踩中 0 分红雷触发微信真实红色感叹号！） */}
                 {selectedOption && (
-                  <div className="flex items-start justify-end gap-2.5 animate-bubble">
-                    <div
-                      className={`text-[15px] leading-relaxed px-3.5 py-2.5 rounded-2xl rounded-tr-xs shadow-xs max-w-[82%] ${
-                        isCorrect
-                          ? 'bg-[#95EC69] text-[#111]'
-                          : selectedOption.score >= 5
-                            ? 'bg-[#FEF3C7] text-[#78350F]'
-                            : 'bg-[#FECACA] text-[#7F1D1D]'
-                      }`}
-                    >
-                      {selectedOption.text}
+                  <div className="space-y-1.5 animate-bubble">
+                    <div className="flex items-center justify-end gap-2">
+                      {showReaction && activeEffect === 'red_bang' && (
+                        <span
+                          title="消息已发出，但被对方拒收了"
+                          className="animate-combo w-5 h-5 rounded-full bg-[#EF4444] text-white text-xs font-black flex items-center justify-center shrink-0 shadow-xs"
+                        >
+                          !
+                        </span>
+                      )}
+                      <div
+                        className={`text-[15px] leading-relaxed px-3.5 py-2.5 rounded-2xl rounded-tr-xs shadow-xs max-w-[78%] ${
+                          isCorrect
+                            ? 'bg-[#95EC69] text-[#111]'
+                            : selectedOption.score >= 5
+                              ? 'bg-[#FEF3C7] text-[#78350F]'
+                              : 'bg-[#FECACA] text-[#7F1D1D]'
+                        }`}
+                      >
+                        {selectedOption.text}
+                      </div>
+                      <div className="w-9 h-9 rounded-lg bg-[#18221D] text-[#07C160] text-sm font-bold flex items-center justify-center shrink-0 self-start">
+                        我
+                      </div>
                     </div>
-                    <div className="w-9 h-9 rounded-lg bg-[#18221D] text-[#07C160] text-sm font-bold flex items-center justify-center shrink-0">
-                      我
-                    </div>
+
+                    {showReaction && activeEffect === 'red_bang' && (
+                      <div className="flex justify-center">
+                        <span className="bg-[#D4D4D4]/90 text-[#404040] text-[11px] px-3 py-1 rounded-md">
+                          消息已发出，但被对方拒收了。
+                        </span>
+                      </div>
+                    )}
+                    {showReaction && activeEffect === 'recalled' && (
+                      <div className="flex justify-center">
+                        <span className="bg-[#D4D4D4]/90 text-[#525252] text-[11px] px-3 py-1 rounded-md">
+                          “{currentQuestion.speakerName}”撤回了一条消息
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1163,16 +1322,20 @@ export const PracticePage: React.FC<PracticePageProps> = ({
                     onClick={handleNextOrCheckHp}
                     className="flex-1 inline-flex items-center justify-center gap-2 py-3.5 px-6 rounded-2xl bg-[#07C160] hover:bg-[#06AD56] text-[#0D1A12] font-bold text-sm shadow-sm transition-colors cursor-pointer"
                   >
-                    {hp <= 0 && !isPersonaExam
+                    {hp <= 0 && !noEarlyKickout
                       ? '电量耗尽 · 进入急救选择'
                       : session.currentIndex + 1 >= session.queue.length
-                        ? isPersonaExam
-                          ? '🧪 生成我的 5 维社交人格海报 →'
-                          : '领取奖励 & 查看诊断战报 →'
+                        ? isPkMode
+                          ? '⚔️ 揭晓同题 PK 胜负裁决 →'
+                          : isDailyGlobal
+                            ? '📅 生成今日考卷接龙 & 战报海报 →'
+                            : isPersonaExam
+                              ? '🧪 生成我的 5 维社交人格海报 →'
+                              : '领取奖励 & 查看结局战报 →'
                         : isBossMode
                           ? `进入第 ${session.currentIndex + 2} 回合`
                           : '下一题'}
-                    {(hp > 0 || isPersonaExam) && session.currentIndex + 1 < session.queue.length && (
+                    {(hp > 0 || noEarlyKickout) && session.currentIndex + 1 < session.queue.length && (
                       <ArrowRight className="w-4 h-4" />
                     )}
                   </button>

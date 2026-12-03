@@ -2,9 +2,11 @@ import React, { useRef, useState } from 'react'
 import {
   Award,
   BarChart3,
+  BookOpen,
   Coins,
   Download,
   Eye,
+  Image as ImageIcon,
   Lock,
   RotateCcw,
   Scissors,
@@ -15,17 +17,21 @@ import {
   TrendingUp,
   Upload,
 } from 'lucide-react'
-import { AppState, Question, UserSettings } from '../types'
+import { AppState, EndingDef, Question, UserSettings } from '../types'
 import { exportStateAsJson, sanitizeState } from '../store/storage'
 import { getLast7DaysTrend, getTagStats } from '../utils/logic'
 import { BADGE_DEFS, getLevelInfo, ITEM_PRICES } from '../utils/gamification'
 import { BOSS_QUESTS } from '../data/bossQuests'
+import { ENDING_DEFS } from '../data/endings'
+import { PosterModal } from '../components/PosterModal'
+import { generateEndingPosterDataUrl } from '../utils/posterGenerator'
 
 interface ProfilePageProps {
   questions: Question[]
   state: AppState
   onStartWrongBook: () => void
   onBuyItem: (item: 'eliminate' | 'mindRead' | 'shield') => void
+  onUpdateNickname: (nickname: string) => void
   onUpdateSettings: (next: Partial<UserSettings>) => void
   onImportState: (next: AppState) => void
   onResetAll: () => void
@@ -36,6 +42,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   state,
   onStartWrongBook,
   onBuyItem,
+  onUpdateNickname,
   onUpdateSettings,
   onImportState,
   onResetAll,
@@ -45,6 +52,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     type: 'success' | 'error'
     text: string
   } | null>(null)
+  const [endingPoster, setEndingPoster] = useState<{
+    ending: EndingDef
+    url: string
+  } | null>(null)
 
   const wrongItems = Object.values(state.wrongBook)
   const questionMap = new Map(questions.map((q) => [q.id, q]))
@@ -53,6 +64,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const maxDayCount = Math.max(5, ...trend.map((d) => d.count))
   const levelInfo = getLevelInfo(state.game.xp)
   const unlockedSet = new Set(state.game.unlockedBadges)
+  const unlockedEndingsSet = new Set(state.game.unlockedEndings)
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -179,7 +191,85 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         </div>
       </section>
 
-      {/* 12 枚成就勋章墙 */}
+      {/* 🎭 16 大社死与封神结局图鉴墙（点击任意已解锁结局直接生成可晒单卡 PNG！） */}
+      <section className="rounded-3xl bg-[#FFFDF9] border border-[#E7E1D6] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-[#18221D] flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#DC2626]" />
+              社死与封神结局图鉴（收集可晒单卡）
+            </h3>
+            <p className="text-xs text-[#78716C] mt-0.5">
+              故意选错踩雷也能解锁爆笑社死 Bad Ending！点击已解锁结局立即生成高清带二维码单卡发群
+            </p>
+          </div>
+          <span className="text-xs font-bold text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-0.5 rounded-full tabular-nums">
+            已收集 {state.game.unlockedEndings.length} / {ENDING_DEFS.length}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {ENDING_DEFS.map((ending) => {
+            const owned = unlockedEndingsSet.has(ending.id)
+            const isBad = ending.kind === 'bad'
+            return (
+              <button
+                key={ending.id}
+                type="button"
+                disabled={!owned}
+                onClick={() => {
+                  if (!owned) return
+                  const url = generateEndingPosterDataUrl(ending)
+                  setEndingPoster({ ending, url })
+                }}
+                className={`text-left rounded-2xl p-3.5 border transition-all flex flex-col justify-between gap-2 ${
+                  owned
+                    ? isBad
+                      ? 'bg-[#FEF2F2] border-[#FCA5A5] hover:border-[#DC2626] cursor-pointer shadow-2xs'
+                      : 'bg-[#ECFDF5] border-[#6EE7B7] hover:border-[#059669] cursor-pointer shadow-2xs'
+                    : 'bg-[#F6F3EC]/70 border-[#EDE7DB] opacity-65 cursor-default'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className={`text-2xl ${owned ? '' : 'grayscale'}`}>
+                      {owned ? ending.emoji : '❓'}
+                    </span>
+                    <span
+                      className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                        !owned
+                          ? 'bg-[#E7E1D6] text-[#78716C]'
+                          : isBad
+                            ? 'bg-[#DC2626] text-white'
+                            : ending.kind === 'secret'
+                              ? 'bg-[#F59E0B] text-[#111]'
+                              : 'bg-[#059669] text-white'
+                      }`}
+                    >
+                      {ending.code}
+                    </span>
+                  </div>
+                  <p className="text-xs font-extrabold text-[#18221D] mt-2 leading-snug">
+                    {owned ? `《${ending.title}》` : '未解锁结局'}
+                  </p>
+                  <p className="text-[10px] text-[#57534E] mt-1 leading-relaxed">
+                    {owned ? ending.subtitle : `解锁条件：${ending.triggerHint}`}
+                  </p>
+                </div>
+
+                {owned && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#18221D] pt-1 border-t border-black/6">
+                    <ImageIcon className="w-3 h-3" />
+                    点击生成单卡 PNG
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* 成就勋章墙 */}
       <section className="rounded-3xl bg-[#FFFDF9] border border-[#E7E1D6] p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-[#18221D] flex items-center gap-2">
@@ -338,6 +428,20 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <Settings2 className="w-4 h-4 text-[#57534E]" />
             游戏与练习设置
           </h3>
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-[#57534E] block">
+              同题 PK 战书显示昵称（发战书链接给好友时展示）
+            </label>
+            <input
+              type="text"
+              maxLength={12}
+              value={state.nickname}
+              onChange={(e) => onUpdateNickname(e.target.value)}
+              placeholder="输入你的名字或微信昵称（最多 12 字）"
+              className="w-full rounded-xl bg-[#F6F3EC] border border-[#E7E1D6] px-3.5 py-2.5 text-sm font-semibold text-[#18221D] focus:outline-none focus:border-[#07C160]"
+            />
+          </div>
 
           <div className="space-y-2">
             <p className="text-xs font-semibold text-[#57534E]">每日打卡目标题量</p>
@@ -509,6 +613,20 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
         </section>
       </div>
+      <PosterModal
+        open={endingPoster !== null}
+        title={
+          endingPoster
+            ? `${endingPoster.ending.kind === 'bad' ? '社死结局单卡' : '封神结局单卡'} · ${endingPoster.ending.code}`
+            : '结局收藏单卡'
+        }
+        imageDataUrl={endingPoster?.url ?? null}
+        fileName={
+          endingPoster ? `接梗练习室-结局-${endingPoster.ending.code}.png` : '接梗练习室-结局.png'
+        }
+        shareCopyText={endingPoster?.ending.shareRoast}
+        onClose={() => setEndingPoster(null)}
+      />
     </div>
   )
 }
